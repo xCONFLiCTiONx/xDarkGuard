@@ -13,6 +13,9 @@
   };
 
   function parseColor(str) {
+    if (globalThis.xDarkGuard?.parseColorString) {
+      return globalThis.xDarkGuard.parseColorString(str);
+    }
     if (!str || str === "transparent") return null;
     if (str.startsWith("#")) {
       let hex = str.slice(1);
@@ -52,6 +55,9 @@
     while (curr && curr !== document && curr.nodeType === Node.ELEMENT_NODE) {
       try {
         const style = getComputedStyle(curr);
+        if (globalThis.xDarkGuard?.isGradientBright && globalThis.xDarkGuard.isGradientBright(style.backgroundImage)) {
+          return { r: 245, g: 245, b: 245, a: 1 };
+        }
         const bg = parseColor(style.backgroundColor);
         if (bg && bg.a > 0.4) {
           return bg;
@@ -63,19 +69,15 @@
     try {
       const root = document.documentElement;
       const body = document.body;
-      const rootBg = getElementBgColorOnly(root);
-      if (rootBg && rootBg.a > 0.4) return rootBg;
       if (body) {
         const bodyBg = getElementBgColorOnly(body);
         if (bodyBg && bodyBg.a > 0.4) return bodyBg;
       }
-      const rootStyle = getComputedStyle(root);
-      const textColor = parseColor(rootStyle.color);
-      if (textColor && getLuminance(textColor.r, textColor.g, textColor.b) > 170) {
-        return { r: 24, g: 24, b: 24, a: 1 };
-      }
+      const rootBg = getElementBgColorOnly(root);
+      if (rootBg && rootBg.a > 0.4) return rootBg;
     } catch (_) {}
 
+    // Default browser canvas is white when neither body nor html specifies a dark background
     return { r: 255, g: 255, b: 255, a: 1 };
   }
 
@@ -83,23 +85,21 @@
     if (!document.documentElement) return false;
 
     const probe = () => {
-      // Fast check: If root or body background is dark, still verify the visible viewport isn't
-      // covered by a bright white content container (common on sites with dark hero/footer wrappers).
       const rootBg = getElementBgColorOnly(document.documentElement);
       const bodyBg = document.body ? getElementBgColorOnly(document.body) : null;
       const isRootDark = rootBg && rootBg.a > 0.4 && getLuminance(rootBg.r, rootBg.g, rootBg.b) < 120;
       const isBodyDark = bodyBg && bodyBg.a > 0.4 && getLuminance(bodyBg.r, bodyBg.g, bodyBg.b) < 120;
 
-      // Check comprehensive native dark detection helper
-      if (globalThis.xDarkGuard?.isElementAlreadyDark && globalThis.xDarkGuard.isElementAlreadyDark()) {
-        return false;
+      // If body itself is explicitly bright white/light-gray, darken it immediately
+      if (bodyBg && bodyBg.a > 0.5 && getLuminance(bodyBg.r, bodyBg.g, bodyBg.b) >= 170) {
+        return true;
       }
 
       const w = window.innerWidth || document.documentElement.clientWidth || 800;
       const h = window.innerHeight || document.documentElement.clientHeight || 600;
 
       const xFractions = [0.10, 0.30, 0.50, 0.70, 0.90];
-      const yFractions = [0.20, 0.40, 0.60, 0.80];
+      const yFractions = [0.15, 0.35, 0.55, 0.75, 0.92];
 
       let brightPoints = 0;
       let totalPoints = 0;
@@ -117,10 +117,8 @@
               if (lum >= 150) {
                 brightPoints++;
               }
-            } else {
-              if (!isRootDark && !isBodyDark) {
-                brightPoints++;
-              }
+            } else if (!isRootDark && !isBodyDark) {
+              brightPoints++;
             }
           } catch (_) {
             if (!isRootDark && !isBodyDark) {
@@ -130,43 +128,35 @@
         }
       }
 
-      const containers = [
-        document.querySelector("main, [role='main'], #content, #main, .main, #app, #root"),
-        document.body
-      ].filter(Boolean);
-
-      for (const container of containers) {
-        totalPoints += 2;
-        const bg = getEffectiveBgColor(container);
-        if (bg && getLuminance(bg.r, bg.g, bg.b) >= 150) {
-          brightPoints += 2;
+      // Also sample full-page content blocks (including body > div for div-based layouts)
+      // so a dark top hero banner never masks a bright white page body below the fold.
+      const blocks = Array.from(
+        document.querySelectorAll("main, article, section, form, [role='main'], body > div")
+      ).filter(el => {
+        try {
+          const r = el.getBoundingClientRect();
+          return r.width >= 200 && r.height >= 80;
+        } catch (_) {
+          return false;
         }
-      }
+      }).slice(0, 16);
 
-      // Also sample full-page content sections so a dark top hero banner (common on VPN/SaaS
-      // pages like hide.me) does not mask a bright white page body below the fold.
-      const sections = Array.from(document.querySelectorAll("main, article, section")).slice(0, 12);
-      if (sections.length > 0) {
-        let brightSections = 0;
-        for (const sec of sections) {
-          const bg = getEffectiveBgColor(sec);
+      if (blocks.length > 0) {
+        let brightBlocks = 0;
+        for (const block of blocks) {
+          const bg = getEffectiveBgColor(block);
           if (bg && getLuminance(bg.r, bg.g, bg.b) >= 150) {
-            brightSections++;
+            brightBlocks++;
           }
         }
-        if ((brightSections / sections.length) >= 0.35) {
+        if ((brightBlocks / blocks.length) >= 0.30) {
           return true;
         }
       }
 
-      // If body itself is explicitly bright white/light-gray (and not native dark), darken it
-      if (bodyBg && bodyBg.a > 0.5 && getLuminance(bodyBg.r, bodyBg.g, bodyBg.b) >= 180) {
-        return true;
-      }
-
       if (totalPoints === 0) return true;
 
-      return (brightPoints / totalPoints) >= 0.30;
+      return (brightPoints / totalPoints) >= 0.25;
     };
 
     return globalThis.xDarkGuard?.withoutOwnStyles
@@ -312,19 +302,22 @@
     observer.observe(document.documentElement || document, { childList: true });
   }
 
-  // Re-run once DOM is fully structured and styles are parsed
+  // Re-run once DOM is fully structured and external stylesheets finish loading
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", () => {
       applyCurrentSettings();
-      setTimeout(applyCurrentSettings, 100);
-      setTimeout(applyCurrentSettings, 400);
-      setTimeout(applyCurrentSettings, 1000);
+      setTimeout(applyCurrentSettings, 150);
+      setTimeout(applyCurrentSettings, 500);
+      setTimeout(applyCurrentSettings, 1200);
     }, { once: true });
   } else {
     setTimeout(applyCurrentSettings, 50);
-    setTimeout(applyCurrentSettings, 300);
-    setTimeout(applyCurrentSettings, 800);
+    setTimeout(applyCurrentSettings, 350);
+    setTimeout(applyCurrentSettings, 900);
   }
+  window.addEventListener("load", () => {
+    applyCurrentSettings();
+  }, { once: true });
 
   // React to storage changes (e.g. from popup or options)
   chrome.storage.onChanged.addListener((changes, area) => {

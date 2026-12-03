@@ -350,12 +350,16 @@ async function onModeChange() {
   const siteSettings = data.siteSettings || {};
   const selectedMode = modeEl.value;
 
-  siteSettings[host] = { ...(siteSettings[host] || {}), mode: selectedMode };
-  await chrome.storage.local.set({ siteSettings });
-
   const isIgnored = isHostInList(host, data.ignoreList);
   let isDark = enabledEl.checked;
   if (isIgnored) isDark = false;
+
+  siteSettings[host] = {
+    ...(siteSettings[host] || {}),
+    mode: selectedMode,
+    userDisabled: isDark ? false : !!(siteSettings[host]?.userDisabled)
+  };
+  await chrome.storage.local.set({ siteSettings });
 
   updateChipSelection(selectedMode);
 

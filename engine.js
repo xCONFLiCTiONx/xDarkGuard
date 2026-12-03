@@ -247,6 +247,31 @@
   // Color Parsing & Perceptual HSL Transformations
   // ---------------------------------------------------------------------------
 
+  function oklabToSrgb(L, a, b) {
+    const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+    const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+    const s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+    const l = l_ * l_ * l_;
+    const m = m_ * m_ * m_;
+    const s = s_ * s_ * s_;
+    const toSrgb = c => {
+      const clamped = Math.max(0, Math.min(1, c));
+      const v = clamped <= 0.0031308 ? 12.92 * clamped : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055;
+      return Math.round(Math.max(0, Math.min(255, v * 255)));
+    };
+    return {
+      r: toSrgb(+4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+      g: toSrgb(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+      b: toSrgb(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s)
+    };
+  }
+
+  function parseAlpha(str) {
+    if (str === undefined || str === "") return 1.0;
+    const v = str.endsWith("%") ? parseFloat(str) / 100 : parseFloat(str);
+    return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1.0;
+  }
+
   function parseColorString(str) {
     if (!str || str === "transparent" || str === "none") return null;
     const trimmed = str.trim().toLowerCase();
@@ -266,21 +291,77 @@
       }
     }
 
-    // Supports both legacy comma syntax rgba(r, g, b, a) and modern space syntax rgb(r g b / a)
-    const match = trimmed.match(
-      /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)/
+    // rgb(...) / rgba(...) — both legacy comma and modern space/slash syntax
+    const rgbMatch = trimmed.match(
+      /^rgba?\(\s*([\d.]+%?)[,\s]+([\d.]+%?)[,\s]+([\d.]+%?)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/
     );
-    if (!match) return null;
-    let a = 1.0;
-    if (match[4] !== undefined) {
-      a = match[4].endsWith("%") ? parseFloat(match[4]) / 100 : parseFloat(match[4]);
+    if (rgbMatch) {
+      const ch = v => v.endsWith("%") ? Math.round(parseFloat(v) * 2.55) : Math.round(parseFloat(v));
+      return {
+        r: Math.max(0, Math.min(255, ch(rgbMatch[1]))),
+        g: Math.max(0, Math.min(255, ch(rgbMatch[2]))),
+        b: Math.max(0, Math.min(255, ch(rgbMatch[3]))),
+        a: parseAlpha(rgbMatch[4])
+      };
     }
-    return {
-      r: Math.round(parseFloat(match[1])),
-      g: Math.round(parseFloat(match[2])),
-      b: Math.round(parseFloat(match[3])),
-      a: Number.isFinite(a) ? a : 1.0
-    };
+
+    // color(srgb r g b / a) or color(display-p3 r g b / a)
+    const colorFnMatch = trimmed.match(
+      /^color\(\s*(?:srgb|display-p3|srgb-linear)\s+([\d.+-]+%?)\s+([\d.+-]+%?)\s+([\d.+-]+%?)(?:\s*\/\s*([\d.]+%?))?\s*\)$/
+    );
+    if (colorFnMatch) {
+      const ch = v => {
+        const n = v.endsWith("%") ? parseFloat(v) / 100 : parseFloat(v);
+        return Math.round(Math.max(0, Math.min(1, n)) * 255);
+      };
+      return {
+        r: ch(colorFnMatch[1]),
+        g: ch(colorFnMatch[2]),
+        b: ch(colorFnMatch[3]),
+        a: parseAlpha(colorFnMatch[4])
+      };
+    }
+
+    // oklch(L C H / a)
+    const oklchMatch = trimmed.match(
+      /^oklch\(\s*([\d.]+%?)\s+([\d.]+%?)\s+([\d.+-]+(?:deg|rad|turn)?|none)(?:\s*\/\s*([\d.]+%?))?\s*\)$/
+    );
+    if (oklchMatch) {
+      const L = oklchMatch[1].endsWith("%") ? parseFloat(oklchMatch[1]) / 100 : parseFloat(oklchMatch[1]);
+      const C = oklchMatch[2].endsWith("%") ? parseFloat(oklchMatch[2]) * 0.004 : parseFloat(oklchMatch[2]);
+      let H = 0;
+      if (oklchMatch[3] !== "none") {
+        const rawH = oklchMatch[3];
+        if (rawH.endsWith("rad")) H = parseFloat(rawH);
+        else if (rawH.endsWith("turn")) H = parseFloat(rawH) * Math.PI * 2;
+        else H = (parseFloat(rawH) * Math.PI) / 180;
+      }
+      const rgb = oklabToSrgb(L, C * Math.cos(H), C * Math.sin(H));
+      return { r: rgb.r, g: rgb.g, b: rgb.b, a: parseAlpha(oklchMatch[4]) };
+    }
+
+    // oklab(L a b / a)
+    const oklabMatch = trimmed.match(
+      /^oklab\(\s*([\d.]+%?)\s+([\d.+-]+%?)\s+([\d.+-]+%?)(?:\s*\/\s*([\d.]+%?))?\s*\)$/
+    );
+    if (oklabMatch) {
+      const L = oklabMatch[1].endsWith("%") ? parseFloat(oklabMatch[1]) / 100 : parseFloat(oklabMatch[1]);
+      const aVal = oklabMatch[2].endsWith("%") ? parseFloat(oklabMatch[2]) * 0.004 : parseFloat(oklabMatch[2]);
+      const bVal = oklabMatch[3].endsWith("%") ? parseFloat(oklabMatch[3]) * 0.004 : parseFloat(oklabMatch[3]);
+      const rgb = oklabToSrgb(L, aVal, bVal);
+      return { r: rgb.r, g: rgb.g, b: rgb.b, a: parseAlpha(oklabMatch[4]) };
+    }
+
+    // hsl(...) / hsla(...)
+    const hslMatch = trimmed.match(
+      /^hsla?\(\s*([\d.+-]+)(?:deg)?[,\s]+([\d.]+)%[,\s]+([\d.]+)%(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/
+    );
+    if (hslMatch) {
+      const rgb = hslToRgb(parseFloat(hslMatch[1]), parseFloat(hslMatch[2]) / 100, parseFloat(hslMatch[3]) / 100);
+      return { r: rgb.r, g: rgb.g, b: rgb.b, a: parseAlpha(hslMatch[4]) };
+    }
+
+    return null;
   }
 
   function rgbToHsl(r, g, b) {
@@ -449,7 +530,7 @@
 
   function isGradientBright(bgImage) {
     if (!bgImage || !bgImage.includes("gradient(")) return false;
-    const colorMatches = bgImage.match(/rgba?\([^)]+\)|#[0-9a-fA-F]{3,8}/g);
+    const colorMatches = bgImage.match(/rgba?\([^)]+\)|oklch\([^)]+\)|oklab\([^)]+\)|color\([^)]+\)|hsla?\([^)]+\)|#[0-9a-fA-F]{3,8}/gi);
     if (!colorMatches || colorMatches.length === 0) return false;
     let lumSum = 0;
     let count = 0;
@@ -1076,32 +1157,20 @@
         } catch (_) {}
 
         // 7. Check computed style only after initial HTML/preload parsing completes.
-        // Calling getComputedStyle() from a content script while readyState === "loading"
-        // forces an isolated-world style recalc that triggers cross-world-for-csp preload errors.
+        // Only treat explicit color-scheme: dark as a guaranteed native-dark signal here;
+        // background darkness is evaluated holistically by content.js isPageTooBright()
+        // so a dark <html> fallback behind a white page never masks a bright site.
         if (document.readyState !== "loading") {
-          let bodyBg = null;
           if (body) {
             try {
               const computed = getComputedStyle(body);
               if (computed.colorScheme === "dark") return true;
-              bodyBg = parseColorString(computed.backgroundColor);
-              if (bodyBg && bodyBg.a > 0.5) {
-                const bodyLum = getLuminance(bodyBg.r, bodyBg.g, bodyBg.b);
-                // If body itself is explicitly bright/white, do NOT treat a dark html fallback as native dark
-                if (bodyLum >= 150) return false;
-                if (bodyLum < 120) return true;
-              }
             } catch (_) {}
           }
-
           if (root) {
             try {
               const computed = getComputedStyle(root);
               if (computed.colorScheme === "dark") return true;
-              const bg = parseColorString(computed.backgroundColor);
-              if (bg && bg.a > 0.5 && getLuminance(bg.r, bg.g, bg.b) < 120) {
-                return true;
-              }
             } catch (_) {}
           }
         }
@@ -1283,6 +1352,8 @@
     determineBestProfile,
     isElementAlreadyDark,
     withoutOwnStyles,
+    parseColorString,
+    isGradientBright,
     // Exposed for automated testing
     _internal: {
       parseColorString,
