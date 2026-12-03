@@ -82,88 +82,94 @@
   function isPageTooBright() {
     if (!document.documentElement) return false;
 
-    // Fast check: If root or body background is dark, the site is natively dark!
-    const rootBg = getElementBgColorOnly(document.documentElement);
-    const bodyBg = document.body ? getElementBgColorOnly(document.body) : null;
-    const isRootDark = rootBg && rootBg.a > 0.4 && getLuminance(rootBg.r, rootBg.g, rootBg.b) < 130;
-    const isBodyDark = bodyBg && bodyBg.a > 0.4 && getLuminance(bodyBg.r, bodyBg.g, bodyBg.b) < 130;
+    const probe = () => {
+      // Fast check: If root or body background is dark, the site is natively dark!
+      const rootBg = getElementBgColorOnly(document.documentElement);
+      const bodyBg = document.body ? getElementBgColorOnly(document.body) : null;
+      const isRootDark = rootBg && rootBg.a > 0.4 && getLuminance(rootBg.r, rootBg.g, rootBg.b) < 130;
+      const isBodyDark = bodyBg && bodyBg.a > 0.4 && getLuminance(bodyBg.r, bodyBg.g, bodyBg.b) < 130;
 
-    if (isRootDark || isBodyDark) {
-      return false;
-    }
-
-    // Fast check: If root or body text color is light, site is intended to be dark!
-    try {
-      const rootStyle = getComputedStyle(document.documentElement);
-      const rootTextColor = parseColor(rootStyle.color);
-      if (rootTextColor && getLuminance(rootTextColor.r, rootTextColor.g, rootTextColor.b) > 170) {
+      if (isRootDark || isBodyDark) {
         return false;
       }
-      if (document.body) {
-        const bodyStyle = getComputedStyle(document.body);
-        const bodyTextColor = parseColor(bodyStyle.color);
-        if (bodyTextColor && getLuminance(bodyTextColor.r, bodyTextColor.g, bodyTextColor.b) > 170) {
+
+      // Fast check: If root or body text color is light, site is intended to be dark!
+      try {
+        const rootStyle = getComputedStyle(document.documentElement);
+        const rootTextColor = parseColor(rootStyle.color);
+        if (rootTextColor && getLuminance(rootTextColor.r, rootTextColor.g, rootTextColor.b) > 170) {
           return false;
         }
+        if (document.body) {
+          const bodyStyle = getComputedStyle(document.body);
+          const bodyTextColor = parseColor(bodyStyle.color);
+          if (bodyTextColor && getLuminance(bodyTextColor.r, bodyTextColor.g, bodyTextColor.b) > 170) {
+            return false;
+          }
+        }
+      } catch (_) {}
+
+      // Check comprehensive native dark detection helper
+      if (globalThis.xDarkGuard?.isElementAlreadyDark && globalThis.xDarkGuard.isElementAlreadyDark()) {
+        return false;
       }
-    } catch (_) {}
 
-    // Check comprehensive native dark detection helper
-    if (globalThis.xDarkGuard?.isElementAlreadyDark && globalThis.xDarkGuard.isElementAlreadyDark()) {
-      return false;
-    }
+      const w = window.innerWidth || document.documentElement.clientWidth || 800;
+      const h = window.innerHeight || document.documentElement.clientHeight || 600;
 
-    const w = window.innerWidth || document.documentElement.clientWidth || 800;
-    const h = window.innerHeight || document.documentElement.clientHeight || 600;
+      const xFractions = [0.10, 0.30, 0.50, 0.70, 0.90];
+      const yFractions = [0.20, 0.40, 0.60, 0.80];
 
-    const xFractions = [0.10, 0.30, 0.50, 0.70, 0.90];
-    const yFractions = [0.20, 0.40, 0.60, 0.80];
+      let brightPoints = 0;
+      let totalPoints = 0;
 
-    let brightPoints = 0;
-    let totalPoints = 0;
-
-    for (const yf of yFractions) {
-      const y = Math.floor(h * yf);
-      for (const xf of xFractions) {
-        const x = Math.floor(w * xf);
-        totalPoints++;
-        try {
-          const el = document.elementFromPoint(x, y);
-          if (el) {
-            const bg = getEffectiveBgColor(el);
-            const lum = getLuminance(bg.r, bg.g, bg.b);
-            if (lum >= 150) {
-              brightPoints++;
+      for (const yf of yFractions) {
+        const y = Math.floor(h * yf);
+        for (const xf of xFractions) {
+          const x = Math.floor(w * xf);
+          totalPoints++;
+          try {
+            const el = document.elementFromPoint(x, y);
+            if (el) {
+              const bg = getEffectiveBgColor(el);
+              const lum = getLuminance(bg.r, bg.g, bg.b);
+              if (lum >= 150) {
+                brightPoints++;
+              }
+            } else {
+              if (!isRootDark && !isBodyDark) {
+                brightPoints++;
+              }
             }
-          } else {
+          } catch (_) {
             if (!isRootDark && !isBodyDark) {
               brightPoints++;
             }
           }
-        } catch (_) {
-          if (!isRootDark && !isBodyDark) {
-            brightPoints++;
-          }
         }
       }
-    }
 
-    const containers = [
-      document.querySelector("main, [role='main'], #content, #main, .main, #app, #root, .content, .container"),
-      document.body
-    ].filter(Boolean);
+      const containers = [
+        document.querySelector("main, [role='main'], #content, #main, .main, #app, #root, .content, .container"),
+        document.body
+      ].filter(Boolean);
 
-    for (const container of containers) {
-      totalPoints += 2;
-      const bg = getEffectiveBgColor(container);
-      if (bg && getLuminance(bg.r, bg.g, bg.b) >= 150) {
-        brightPoints += 2;
+      for (const container of containers) {
+        totalPoints += 2;
+        const bg = getEffectiveBgColor(container);
+        if (bg && getLuminance(bg.r, bg.g, bg.b) >= 150) {
+          brightPoints += 2;
+        }
       }
-    }
 
-    if (totalPoints === 0) return true;
+      if (totalPoints === 0) return true;
 
-    return (brightPoints / totalPoints) >= 0.35;
+      return (brightPoints / totalPoints) >= 0.35;
+    };
+
+    return globalThis.xDarkGuard?.withoutOwnStyles
+      ? globalThis.xDarkGuard.withoutOwnStyles(probe)
+      : probe();
   }
 
   function isHostInList(host, list = []) {
