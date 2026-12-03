@@ -1064,12 +1064,12 @@
           }
         }
 
-        // 6. Check LocalStorage if accessible
+        // 6. Check LocalStorage if accessible (exact values only to avoid matching '{"dark":false}')
         try {
           const darkKeys = ["theme", "color-mode", "dark-mode", "theme-preference", "colorScheme", "ui-theme", "mode"];
           for (const k of darkKeys) {
-            const val = (localStorage.getItem(k) || "").toLowerCase();
-            if (val === "dark" || val === "night" || val === "black" || val.includes("dark")) {
+            const val = (localStorage.getItem(k) || "").trim().toLowerCase().replace(/^["']|["']$/g, "");
+            if (val === "dark" || val === "night" || val === "dark-mode" || val === "dark-theme" || val === "true") {
               return true;
             }
           }

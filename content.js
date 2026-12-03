@@ -131,7 +131,7 @@
       }
 
       const containers = [
-        document.querySelector("main, [role='main'], #content, #main, .main, #app, #root, .content, .container"),
+        document.querySelector("main, [role='main'], #content, #main, .main, #app, #root"),
         document.body
       ].filter(Boolean);
 
@@ -143,9 +143,30 @@
         }
       }
 
+      // Also sample full-page content sections so a dark top hero banner (common on VPN/SaaS
+      // pages like hide.me) does not mask a bright white page body below the fold.
+      const sections = Array.from(document.querySelectorAll("main, article, section")).slice(0, 12);
+      if (sections.length > 0) {
+        let brightSections = 0;
+        for (const sec of sections) {
+          const bg = getEffectiveBgColor(sec);
+          if (bg && getLuminance(bg.r, bg.g, bg.b) >= 150) {
+            brightSections++;
+          }
+        }
+        if ((brightSections / sections.length) >= 0.35) {
+          return true;
+        }
+      }
+
+      // If body itself is explicitly bright white/light-gray (and not native dark), darken it
+      if (bodyBg && bodyBg.a > 0.5 && getLuminance(bodyBg.r, bodyBg.g, bodyBg.b) >= 180) {
+        return true;
+      }
+
       if (totalPoints === 0) return true;
 
-      return (brightPoints / totalPoints) >= 0.35;
+      return (brightPoints / totalPoints) >= 0.30;
     };
 
     return globalThis.xDarkGuard?.withoutOwnStyles
