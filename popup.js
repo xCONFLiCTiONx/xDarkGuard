@@ -69,9 +69,13 @@ function updateButtonState(inList, isIgnored, listMode) {
   }
 }
 
-function updateHelpText(host, isDark, listMode, isAutoDark = false, isIgnored = false, isNativeDark = false) {
+function updateHelpText(host, isDark, listMode, isAutoDark = false, isIgnored = false, isNativeDark = false, isUserDisabled = false) {
   if (isIgnored) {
     siteHelpEl.textContent = `Ignored (${host} disabled in all modes)`;
+    return;
+  }
+  if (isUserDisabled && !isDark) {
+    siteHelpEl.textContent = `Manually disabled for ${host} (toggle on to re-enable)`;
     return;
   }
   if (isNativeDark && !isDark) {
@@ -148,13 +152,15 @@ async function init() {
 
   const currentMode = data.siteSettings?.[host]?.mode || data.mode || "dynamic";
 
+  const isUserDisabled = !!data.siteSettings?.[host]?.userDisabled;
+
   listModeEl.value = listMode;
   enabledEl.checked = isDark;
   enabledEl.disabled = isIgnored;
   modeEl.value = currentMode;
   updateChipSelection(currentMode);
 
-  updateHelpText(host, isDark, listMode, isAutoDark, isIgnored, isNativeDark);
+  updateHelpText(host, isDark, listMode, isAutoDark, isIgnored, isNativeDark, isUserDisabled);
   updateButtonState(inList, isIgnored, listMode);
 
   addSiteBtn.addEventListener("click", onAddSiteBtnClick);

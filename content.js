@@ -198,12 +198,12 @@
 
       // 1. TOP PRIORITY: Check if host is in ignoreList
       if (isHostInList(host, data.ignoreList || [])) {
-        return { enabled: false, mode, isIgnored: true };
+        return { enabled: false, mode, isIgnored: true, reason: "ignored" };
       }
 
       // 2. If user explicitly disabled dark mode for this site
       if (site.userDisabled) {
-        return { enabled: false, mode };
+        return { enabled: false, mode, isUserDisabled: true, reason: "user-disabled" };
       }
 
       // 3. Check if site is explicitly configured dark via include/exclude list
@@ -212,16 +212,7 @@
       const explicitlyInList = (listMode === "include" && inList) || (listMode === "exclude" && !inList);
 
       if (explicitlyInList) {
-        return { enabled: true, mode, userExplicit: true };
-      }
-
-      // 4. Check if site is already native dark via DOM/cookies/meta/fastCache
-      const nativeDark = globalThis.xDarkGuard?.isElementAlreadyDark
-        ? globalThis.xDarkGuard.isElementAlreadyDark()
-        : false;
-
-      if (nativeDark) {
-        return { enabled: false, mode, isNativeDark: true };
+        return { enabled: true, mode, userExplicit: true, reason: "site-list" };
       }
 
       let fastCached = null;
@@ -236,29 +227,41 @@
         } catch (_) {}
       }
 
-      // 5. Check auto-darken setting for bright pages
+      // 4. Check auto-darken setting for bright pages
       const autoBright = data.autoDarkenBright ?? true;
       if (autoBright) {
-        // While page is still loading elements/styles, honor fastCache to avoid flash;
-        // once DOM is ready, always measure real brightness so stale cache entries self-heal.
+        // While DOM is still loading, use fastCache / explicit dark-mode hints to avoid flashes
         if (document.readyState === "loading" || !document.body) {
-          if (fastCached && (fastCached.enabled === false || fastCached.isNativeDark)) {
-            return { enabled: false, mode, isNativeDark: !!fastCached.isNativeDark };
+          const nativeDarkHint = globalThis.xDarkGuard?.isElementAlreadyDark
+            ? globalThis.xDarkGuard.isElementAlreadyDark()
+            : false;
+          if (nativeDarkHint || (fastCached && (fastCached.enabled === false || fastCached.isNativeDark))) {
+            return { enabled: false, mode, isNativeDark: true, reason: "loading-native-hint" };
           }
-          return { enabled: true, mode, isAutoBright: true };
+          return { enabled: true, mode, isAutoBright: true, reason: "loading-auto" };
         }
 
+        // Once DOM is ready, measure actual rendered brightness as ground truth so
+        // light pages are never skipped by false-positive cookies/classes/attributes.
         if (isPageTooBright()) {
-          return { enabled: true, mode, isAutoBright: true };
+          return { enabled: true, mode, isAutoBright: true, reason: "auto-bright" };
         } else {
-          // Page is ALREADY dark natively!
-          return { enabled: false, mode, isNativeDark: true };
+          return { enabled: false, mode, isNativeDark: true, reason: "native-dark" };
         }
       }
 
-      return { enabled: false, mode };
-    } catch {
-      return { enabled: false, mode: "dynamic" };
+      // 5. Auto-darken is disabled; check native dark only for status display
+      const nativeDark = globalThis.xDarkGuard?.isElementAlreadyDark
+        ? globalThis.xDarkGuard.isElementAlreadyDark()
+        : false;
+      if (nativeDark) {
+        return { enabled: false, mode, isNativeDark: true, reason: "native-dark" };
+      }
+
+      return { enabled: false, mode, reason: "not-listed" };
+    } catch (err) {
+      console.warn("[xDarkGuard] resolveSettings error:", err);
+      return { enabled: false, mode: "dynamic", reason: "error" };
     }
   }
 
@@ -267,6 +270,7 @@
     if (globalThis.xDarkGuard?.apply) {
       globalThis.xDarkGuard.apply(settings);
       if (document.documentElement) {
+        document.documentElement.dataset.xdarkguardReason = settings.reason || "";
         if (settings.isIgnored) {
           document.documentElement.dataset.xdarkguardIgnored = "true";
           delete document.documentElement.dataset.xdarkguardAuto;

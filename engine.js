@@ -765,7 +765,7 @@
       return;
     }
 
-    // 2. Handle bright background-image gradients and full-viewport backdrop divs
+    // 2. Handle bright background-image gradients, light SVG/hero backgrounds, and full-viewport backdrop divs
     const bgImg = computed.backgroundImage;
     if (bgImg && bgImg !== "none") {
       if (isGradientBright(bgImg)) {
@@ -776,6 +776,14 @@
         );
       } else if (isLikelyPageBackdrop(el, computed)) {
         setTrackedStyle(el, "filter", "brightness(0.32) contrast(1.06) saturate(0.85)");
+      } else if (bgImg.includes("url(")) {
+        const rect = el.getBoundingClientRect();
+        const isLargeSection = rect.width >= (window.innerWidth || 1280) * 0.45 && rect.height >= 160;
+        if (isLargeSection && (bgImg.toLowerCase().includes(".svg") || bgImg.toLowerCase().includes("hero") || bgImg.toLowerCase().includes("pattern") || bgImg.toLowerCase().includes("bg"))) {
+          // Multiply-blend the light decorative background image onto a dark base without dimming child text/cards
+          setTrackedStyle(el, "background-color", "#141820");
+          setTrackedStyle(el, "background-blend-mode", "multiply");
+        }
       }
     }
 
@@ -1107,8 +1115,8 @@
         for (const attr of attrs) {
           const rootVal = (root ? root.getAttribute(attr) || "" : "").trim().toLowerCase();
           const bodyVal = (body ? body.getAttribute(attr) || "" : "").trim().toLowerCase();
-          if (rootVal === "dark" || rootVal === "night" || rootVal === "dark-mode" || rootVal === "dark-theme" || rootVal === "true") return true;
-          if (bodyVal === "dark" || bodyVal === "night" || bodyVal === "dark-mode" || bodyVal === "dark-theme" || bodyVal === "true") return true;
+          if (rootVal === "dark" || rootVal === "night" || rootVal === "dark-mode" || rootVal === "dark-theme" || (attr === "dark" && rootVal === "true")) return true;
+          if (bodyVal === "dark" || bodyVal === "night" || bodyVal === "dark-mode" || bodyVal === "dark-theme" || (attr === "dark" && bodyVal === "true")) return true;
         }
 
         // 3. Check inline style / color-scheme (only if not set by xDarkGuard)
@@ -1145,12 +1153,12 @@
           }
         }
 
-        // 6. Check LocalStorage if accessible (exact values only to avoid matching '{"dark":false}')
+        // 6. Check LocalStorage if accessible (exact dark values only)
         try {
-          const darkKeys = ["theme", "color-mode", "dark-mode", "theme-preference", "colorScheme", "ui-theme", "mode"];
+          const darkKeys = ["theme", "color-mode", "dark-mode", "theme-preference", "colorScheme", "ui-theme"];
           for (const k of darkKeys) {
             const val = (localStorage.getItem(k) || "").trim().toLowerCase().replace(/^["']|["']$/g, "");
-            if (val === "dark" || val === "night" || val === "dark-mode" || val === "dark-theme" || val === "true") {
+            if (val === "dark" || val === "night" || val === "dark-mode" || val === "dark-theme") {
               return true;
             }
           }
