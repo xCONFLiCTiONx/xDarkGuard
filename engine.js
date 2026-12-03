@@ -4,8 +4,8 @@
   const STYLE_ID = "xdg-darkguard-style";
   const FLASH_BLOCKER_ID = "xdg-instant-flash-blocker";
   const SHADOW_STYLE_ID = "xdg-shadow-dark-style";
-  const SESSION_KEY = "xdg_fast_settings_v1";
-  const LOCAL_KEY = "xdg_host_config_v1";
+  const SESSION_KEY = "xdg_fast_settings_v2";
+  const LOCAL_KEY = "xdg_host_config_v2";
 
   // Shared Fluent UI / Microsoft Fabric & common light-theme design token overrides
   const fluentDarkTokensCss = `
@@ -1003,18 +1003,19 @@
         const root = document.documentElement;
         const body = document.body;
 
-        // 1. Check classes on root or body
-        const rootCls = (root ? root.className : "").toString().toLowerCase();
-        const bodyCls = (body ? body.className : "").toString().toLowerCase();
-        const darkKeywords = [
-          "dark", "night", "black", "vscode-dark", "tw-dark",
+        // 1. Check exact class tokens on root or body (avoid substring false-positives like "black-friday" or "dark-header")
+        const rootTokens = (root ? root.className : "").toString().toLowerCase().split(/\s+/).filter(Boolean);
+        const bodyTokens = (body ? body.className : "").toString().toLowerCase().split(/\s+/).filter(Boolean);
+        const exactDarkClasses = new Set([
+          "dark", "night", "vscode-dark", "tw-dark",
           "ui-dark", "is-dark", "color-scheme-dark", "mode-dark",
           "app-dark", "theme-night", "theme-dark", "dark-theme", "dark-mode"
-        ];
-        for (const kw of darkKeywords) {
-          if (rootCls.includes(kw) || bodyCls.includes(kw)) {
-            return true;
-          }
+        ]);
+        for (const token of rootTokens) {
+          if (exactDarkClasses.has(token)) return true;
+        }
+        for (const token of bodyTokens) {
+          if (exactDarkClasses.has(token)) return true;
         }
 
         // 2. Check attributes on root or body
@@ -1023,10 +1024,10 @@
           "data-bs-theme", "data-ui-theme", "data-mode", "data-scheme", "dark"
         ];
         for (const attr of attrs) {
-          const rootVal = (root ? root.getAttribute(attr) || "" : "").toLowerCase();
-          const bodyVal = (body ? body.getAttribute(attr) || "" : "").toLowerCase();
-          if (rootVal.includes("dark") || rootVal.includes("night") || rootVal.includes("black") || rootVal === "true") return true;
-          if (bodyVal.includes("dark") || bodyVal.includes("night") || bodyVal.includes("black") || bodyVal === "true") return true;
+          const rootVal = (root ? root.getAttribute(attr) || "" : "").trim().toLowerCase();
+          const bodyVal = (body ? body.getAttribute(attr) || "" : "").trim().toLowerCase();
+          if (rootVal === "dark" || rootVal === "night" || rootVal === "dark-mode" || rootVal === "dark-theme" || rootVal === "true") return true;
+          if (bodyVal === "dark" || bodyVal === "night" || bodyVal === "dark-mode" || bodyVal === "dark-theme" || bodyVal === "true") return true;
         }
 
         // 3. Check inline style / color-scheme (only if not set by xDarkGuard)
@@ -1037,19 +1038,13 @@
           return true;
         }
 
-        // 4. Check meta tags (only if explicitly dark-only, NOT "light dark" which may still render white)
+        // 4. Check meta color-scheme (only if explicitly dark-only, NOT "light dark").
+        // Note: intentionally do NOT check meta[name="theme-color"], because light sites
+        // frequently set theme-color to a dark brand accent (e.g. navy/blue) for the mobile toolbar.
         const metaColorScheme = document.querySelector('meta[name="color-scheme"]');
         if (metaColorScheme && metaColorScheme.content) {
           const val = metaColorScheme.content.trim().toLowerCase();
           if (val === "dark" || val === "only dark") {
-            return true;
-          }
-        }
-
-        const metaThemeColor = document.querySelector('meta[name="theme-color"]');
-        if (metaThemeColor && metaThemeColor.content) {
-          const parsed = parseColorString(metaThemeColor.content.trim());
-          if (parsed && getLuminance(parsed.r, parsed.g, parsed.b) < 120) {
             return true;
           }
         }
@@ -1084,23 +1079,27 @@
         // Calling getComputedStyle() from a content script while readyState === "loading"
         // forces an isolated-world style recalc that triggers cross-world-for-csp preload errors.
         if (document.readyState !== "loading") {
+          let bodyBg = null;
+          if (body) {
+            try {
+              const computed = getComputedStyle(body);
+              if (computed.colorScheme === "dark") return true;
+              bodyBg = parseColorString(computed.backgroundColor);
+              if (bodyBg && bodyBg.a > 0.5) {
+                const bodyLum = getLuminance(bodyBg.r, bodyBg.g, bodyBg.b);
+                // If body itself is explicitly bright/white, do NOT treat a dark html fallback as native dark
+                if (bodyLum >= 150) return false;
+                if (bodyLum < 120) return true;
+              }
+            } catch (_) {}
+          }
+
           if (root) {
             try {
               const computed = getComputedStyle(root);
               if (computed.colorScheme === "dark") return true;
               const bg = parseColorString(computed.backgroundColor);
-              if (bg && bg.a > 0.5 && getLuminance(bg.r, bg.g, bg.b) < 130) {
-                return true;
-              }
-            } catch (_) {}
-          }
-
-          if (body) {
-            try {
-              const computed = getComputedStyle(body);
-              if (computed.colorScheme === "dark") return true;
-              const bg = parseColorString(computed.backgroundColor);
-              if (bg && bg.a > 0.5 && getLuminance(bg.r, bg.g, bg.b) < 130) {
+              if (bg && bg.a > 0.5 && getLuminance(bg.r, bg.g, bg.b) < 120) {
                 return true;
               }
             } catch (_) {}

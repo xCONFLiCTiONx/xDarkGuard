@@ -83,31 +83,12 @@
     if (!document.documentElement) return false;
 
     const probe = () => {
-      // Fast check: If root or body background is dark, the site is natively dark!
+      // Fast check: If root or body background is dark, still verify the visible viewport isn't
+      // covered by a bright white content container (common on sites with dark hero/footer wrappers).
       const rootBg = getElementBgColorOnly(document.documentElement);
       const bodyBg = document.body ? getElementBgColorOnly(document.body) : null;
-      const isRootDark = rootBg && rootBg.a > 0.4 && getLuminance(rootBg.r, rootBg.g, rootBg.b) < 130;
-      const isBodyDark = bodyBg && bodyBg.a > 0.4 && getLuminance(bodyBg.r, bodyBg.g, bodyBg.b) < 130;
-
-      if (isRootDark || isBodyDark) {
-        return false;
-      }
-
-      // Fast check: If root or body text color is light, site is intended to be dark!
-      try {
-        const rootStyle = getComputedStyle(document.documentElement);
-        const rootTextColor = parseColor(rootStyle.color);
-        if (rootTextColor && getLuminance(rootTextColor.r, rootTextColor.g, rootTextColor.b) > 170) {
-          return false;
-        }
-        if (document.body) {
-          const bodyStyle = getComputedStyle(document.body);
-          const bodyTextColor = parseColor(bodyStyle.color);
-          if (bodyTextColor && getLuminance(bodyTextColor.r, bodyTextColor.g, bodyTextColor.b) > 170) {
-            return false;
-          }
-        }
-      } catch (_) {}
+      const isRootDark = rootBg && rootBg.a > 0.4 && getLuminance(rootBg.r, rootBg.g, rootBg.b) < 120;
+      const isBodyDark = bodyBg && bodyBg.a > 0.4 && getLuminance(bodyBg.r, bodyBg.g, bodyBg.b) < 120;
 
       // Check comprehensive native dark detection helper
       if (globalThis.xDarkGuard?.isElementAlreadyDark && globalThis.xDarkGuard.isElementAlreadyDark()) {
@@ -234,24 +215,21 @@
 
       let fastCached = null;
       try {
-        const rawSession = sessionStorage.getItem("xdg_fast_settings_v1");
+        const rawSession = sessionStorage.getItem("xdg_fast_settings_v2");
         if (rawSession) fastCached = JSON.parse(rawSession);
       } catch (_) {}
       if (!fastCached) {
         try {
-          const rawLocal = localStorage.getItem("xdg_host_config_v1");
+          const rawLocal = localStorage.getItem("xdg_host_config_v2");
           if (rawLocal) fastCached = JSON.parse(rawLocal);
         } catch (_) {}
-      }
-
-      if (fastCached && fastCached.isNativeDark) {
-        return { enabled: false, mode, isNativeDark: true };
       }
 
       // 5. Check auto-darken setting for bright pages
       const autoBright = data.autoDarkenBright ?? true;
       if (autoBright) {
-        // While page is still loading elements/styles, do not overwrite cached native dark or force dark
+        // While page is still loading elements/styles, honor fastCache to avoid flash;
+        // once DOM is ready, always measure real brightness so stale cache entries self-heal.
         if (document.readyState === "loading" || !document.body) {
           if (fastCached && (fastCached.enabled === false || fastCached.isNativeDark)) {
             return { enabled: false, mode, isNativeDark: !!fastCached.isNativeDark };
@@ -262,7 +240,7 @@
         if (isPageTooBright()) {
           return { enabled: true, mode, isAutoBright: true };
         } else {
-          // Page is ALREADY dark natively! Mark isNativeDark: true so fastCache remembers it forever
+          // Page is ALREADY dark natively!
           return { enabled: false, mode, isNativeDark: true };
         }
       }
