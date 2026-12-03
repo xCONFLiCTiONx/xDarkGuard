@@ -817,24 +817,19 @@
     }
   }
 
-  function startDynamicEngine() {
-    if (dynamicActive) {
-      if (document.body) queueSubtree(document.body);
-      return;
-    }
-    dynamicActive = true;
+  let dynamicDomReadyListener = null;
 
-    if (document.body) {
-      // Fast synchronous pass for compact pages (like login screens) so there is zero pop-in
-      const elements = document.body.querySelectorAll("*");
-      if (elements.length <= 260) {
-        adaptElement(document.body);
-        for (let i = 0; i < elements.length; i++) {
-          adaptElement(elements[i]);
-        }
-      } else {
-        queueSubtree(document.body);
+  function runDynamicPass() {
+    if (!dynamicActive || !document.body) return;
+    // Fast synchronous pass for compact pages (like login screens) so there is zero pop-in
+    const elements = document.body.querySelectorAll("*");
+    if (elements.length <= 260) {
+      adaptElement(document.body);
+      for (let i = 0; i < elements.length; i++) {
+        adaptElement(elements[i]);
       }
+    } else {
+      queueSubtree(document.body);
     }
 
     if (!dynamicObserver && document.documentElement) {
@@ -863,10 +858,40 @@
     }
   }
 
+  function startDynamicEngine() {
+    if (dynamicActive) {
+      if (document.readyState !== "loading" && document.body) {
+        queueSubtree(document.body);
+      }
+      return;
+    }
+    dynamicActive = true;
+
+    // Defer getComputedStyle() passes until DOMContentLoaded to avoid forcing a
+    // premature isolated-world style recalc that triggers cross-world-for-csp preload warnings.
+    if (document.readyState === "loading") {
+      if (!dynamicDomReadyListener) {
+        dynamicDomReadyListener = () => {
+          dynamicDomReadyListener = null;
+          runDynamicPass();
+        };
+        document.addEventListener("DOMContentLoaded", dynamicDomReadyListener, { once: true });
+      }
+      return;
+    }
+
+    runDynamicPass();
+  }
+
   function stopDynamicEngine() {
     dynamicActive = false;
     pendingQueue.clear();
     rafScheduled = false;
+
+    if (dynamicDomReadyListener) {
+      document.removeEventListener("DOMContentLoaded", dynamicDomReadyListener);
+      dynamicDomReadyListener = null;
+    }
 
     if (dynamicObserver) {
       dynamicObserver.disconnect();
@@ -1055,27 +1080,31 @@
           }
         } catch (_) {}
 
-        // 7. Check computed style if available
-        if (root) {
-          try {
-            const computed = getComputedStyle(root);
-            if (computed.colorScheme === "dark") return true;
-            const bg = parseColorString(computed.backgroundColor);
-            if (bg && bg.a > 0.5 && getLuminance(bg.r, bg.g, bg.b) < 130) {
-              return true;
-            }
-          } catch (_) {}
-        }
+        // 7. Check computed style only after initial HTML/preload parsing completes.
+        // Calling getComputedStyle() from a content script while readyState === "loading"
+        // forces an isolated-world style recalc that triggers cross-world-for-csp preload errors.
+        if (document.readyState !== "loading") {
+          if (root) {
+            try {
+              const computed = getComputedStyle(root);
+              if (computed.colorScheme === "dark") return true;
+              const bg = parseColorString(computed.backgroundColor);
+              if (bg && bg.a > 0.5 && getLuminance(bg.r, bg.g, bg.b) < 130) {
+                return true;
+              }
+            } catch (_) {}
+          }
 
-        if (body) {
-          try {
-            const computed = getComputedStyle(body);
-            if (computed.colorScheme === "dark") return true;
-            const bg = parseColorString(computed.backgroundColor);
-            if (bg && bg.a > 0.5 && getLuminance(bg.r, bg.g, bg.b) < 130) {
-              return true;
-            }
-          } catch (_) {}
+          if (body) {
+            try {
+              const computed = getComputedStyle(body);
+              if (computed.colorScheme === "dark") return true;
+              const bg = parseColorString(computed.backgroundColor);
+              if (bg && bg.a > 0.5 && getLuminance(bg.r, bg.g, bg.b) < 130) {
+                return true;
+              }
+            } catch (_) {}
+          }
         }
       } catch (_) {}
 
